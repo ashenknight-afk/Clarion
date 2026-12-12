@@ -66,6 +66,25 @@ struct FrameProbe {
         return (Double(total) / Double(samples.count), largest)
     }
 
+    /// True when this frame is a different picture from `other` (a cut to a menu, a loading screen,
+    /// another shot), with nothing between the two worth showing. Both tests must pass: the samples
+    /// changed by more than 30% of full scale on average, and over half of them sit at another
+    /// brightness (distance between the two 32-level histograms). In 20 minutes of recordings the two
+    /// cuts scored 0.38 / 0.93 and 0.45 / 0.98; the strongest things that weren't cuts were lightning
+    /// and hit flashes (up to 0.23 / 0.74) and a tumbling car (0.22 / 0.30). Two shots that look
+    /// alike get through, as before.
+    func isCut(from other: FrameProbe) -> Bool {
+        guard samples.count == other.samples.count, !samples.isEmpty else { return false }
+        guard difference(from: other).mean > 0.3 * 255 else { return false }
+        var levels = [Int](repeating: 0, count: 32)
+        for (a, b) in zip(samples, other.samples) {
+            levels[Int(a) >> 3] += 1
+            levels[Int(b) >> 3] -= 1
+        }
+        let moved = levels.reduce(0) { $0 + abs($1) } / 2
+        return moved * 2 > samples.count
+    }
+
     /// Repeated frames from a digital source are bit-identical; allow ±2 for MJPEG.
     func isRepeat(of other: FrameProbe) -> Bool {
         guard samples.count == other.samples.count else { return false }

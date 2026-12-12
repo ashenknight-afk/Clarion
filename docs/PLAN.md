@@ -9,7 +9,7 @@ picture. First goal: under 100 ms glass to glass. Second: a sharper image.
 capture card ─▶ AVCaptureVideoDataOutput (YUY2 / UYVY / 420v, late frames discarded)
 streaming app ─▶ ScreenCaptureKit window capture (420v, 16:9 crop of the window)
         ─▶ CVMetalTextureCache (zero copy, IOSurface-backed)
-        ─▶ [frame generation: 420v copy → VTFrameProcessor → still-pixel lock]
+        ─▶ [frame generation: 420v copy → (crosshair hold: fill) → VTFrameProcessor → still-pixel lock]
         ─▶ YCbCr → RGB ─▶ [MetalFX / Lanczos upscale] ─▶ [CAS sharpen] into the Fit/Fill/Stretch viewport
         ─▶ CAMetalLayer (2 drawables, framebufferOnly, V-Sync toggle) ─▶ present
 ```
@@ -32,7 +32,8 @@ generated frame, then the real one a refresh later, from three drawables.
 2. Upscaling: MetalFX spatial, separable Lanczos-3 fallback.
 3. Contrast adaptive sharpening.
 4. Capture-card audio passthrough in its own session.
-5. Frame generation (macOS 26+), off by default: repeat detection, still-pixel lock, latency governor.
+5. Frame generation (macOS 26+), off by default: repeat detection, still-pixel lock, latency governor,
+   crosshair hold.
 6. Latency test, universal build script.
 7. Window capture for streaming apps.
 8. Screenshots and recording of the enhanced picture with the source's sound.

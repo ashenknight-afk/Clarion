@@ -63,6 +63,47 @@ dependencies, no drivers, sandboxed. macOS 14+, Apple Silicon first, Intel must 
   a 30 fps game as 32–40 fps.
 - Still-pixel lock (`updateStillness` / `lockStill`): pixels unchanged for 5 real frames are taken from the real frame
   in generated frames, at the real frame's size. Fewer than ~4 frames locks moving texture by coincidence and costs detail.
+  The lock compares real frames at full size, so a 4:2:2 capture is repacked to a full-size 420v copy for it. On the
+  interpolator's 720p copy (Fast) a crosshair's thin lines mix with the moving background, never count as still, and
+  vanished from every generated frame (MS2130, YUY2). On the card, Fast: delay unchanged (74–89 ms against 76–89),
+  GPU time 17.6 ms against 12.8 from a four-day-older build (video harness, same code otherwise: 20.5 against 20.2).
+- The lock takes a still pixel only when it is worth it (`stillEdgeFragment`): beside an edge whose other side is still
+  too, or within a few pixels of one (read from a coarser level of the same map), or on a thin still line with moving
+  picture both sides. Still alone isn't enough: flat sky and dark background hold still through a pan, and a post or a
+  power line crossing them sits, in the generated frame, on pixels that were background in both real frames. Taking
+  those from the real frame ate the post and cut the lines into dashes (GTA at night, Full; offscreen test on the
+  recording: post eaten without the rule, whole with it; a drawn crosshair, outlined or plain, and overlay text stay
+  crisp either way, in a fast turn too). Idea from Veyra's HUD lock, written from its description, not its code.
+- The interpolator works in blocks of 16 and half fills what is past the last whole block: at 1080 rows the bottom 8
+  flickered green in generated frames. `lockStillFragment` takes that strip from the real frame. Testing for empty
+  (near-zero) pixels did nothing: they are mixed with real ones.
+- Crosshair hold (`crosshairMask` / `fillCrosshair`, off by default): the interpolator drags a still crosshair along
+  with the moving picture, leaving copies beside it on pixels the lock doesn't touch. The crosshair is painted out of
+  the interpolator's input (centre zone only, drawn over the usual input) and the lock lays it back with its edge.
+  A crosshair pixel is one that has stayed within 24 (of 255) of the value it settled at for 8 real frames and stands
+  out by 60 from the picture within 6 px both sides one way and 40 px the other. Don't go back to either earlier test:
+  - "Still by the lock's rule (4 of 255), with moving picture near": a game's crosshair lets some picture through, so
+    on a bright wall its pixels stopped being still. First recording on the card (GTA, Full): during a fast turn a bar
+    was missing from about one generated frame in ten. On that recording's real frames the test below marks all three
+    bars through the whole turn.
+  - "Roughly still, with changing picture near": in a dark, even picture a few changing pixels make everything look
+    thin. On real frames it marked 10–25% of the zone. A drawn test picture didn't show this; real frames did.
+  With the camera at rest thin bright lines of the scenery pass the test too; they come from the real frame, which is
+  what they look like anyway, and are let go when they move. Drawn reticle over a 12 px/frame pan, error beside it
+  above a pan without one: Fast 1.16 → 0.2, Full 0.39 → 0.1; on the reticle 13.4 → 1.0, see-through reticle 17.1 → 1.2.
+  A pan with no reticle: Fast 2.06 → 2.13, Full 0.43 → 0.54 (a drawn picture of flat shapes; real frames mark far less).
+  GPU time +0.1–0.2 ms. Don't run a harness on the GPU while the owner is playing: it took the app from 24 to 31 ms a
+  frame and 60 to 46 fps (second recording).
+- GPU overload: with two frames' frame-generation work unfinished, in-between frames pause (30 real frames, doubling
+  to 480, reset after 300 clean ones). Without it the work queue only grows: Full on a slowed M3 Air went to 2–12 fps
+  at 319 ms, and to 0 fps with a second app on the GPU. Paused, it shows 30 fps at the direct path's delay.
+- Scene cuts (`FrameProbe.isCut`): no in-between frame across a cut, the real frame is shown on its own. A cut needs
+  both a mean probe change over 30% and over half the samples at another brightness. Recordings (20 min): the two
+  cuts scored 0.38/0.93 and 0.45/0.98; lightning and hit flashes reached 0.23/0.74, a tumbling car 0.22/0.30. Either
+  test alone would fire on those. Two similar-looking shots still get interpolated.
+- The stats' GPU line ends in a load figure: GPU time for one source frame over the time to the next one. With frame
+  generation the time now includes drawing the in-between frame, which the old figure left out. Neither this nor the
+  cut check has run on the card yet: both were built while the app was in use.
 - `VTFrameProcessor` can't be restarted after `endSession` (crashes in `process`): make a new one per session.
 - Hide the SwiftUI overlay view entirely when nothing is shown, so nothing is composited over the video.
 - When nothing needs it, keep the single-pass path (conversion straight into the drawable). Extra passes only for upscale/sharpen.

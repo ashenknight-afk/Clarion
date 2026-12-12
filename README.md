@@ -78,7 +78,8 @@ streaming app.
 
 Clarion can stream what it shows to Twitch and YouTube, with the game's sound, your microphone and
 a webcam. It uses the Mac's hardware H.264 encoder and nothing else. No key starts a stream: open
-Settings (Tab), find Live stream and press Go live.
+Settings (Tab), find Live stream and press Go live. If you never stream, turn Live streaming off
+there: the section shrinks to that one switch and N does nothing. Keys and choices are kept.
 
 Type each site's stream key into Settings. Keys are kept in a file only your user account can
 read, in Clarion's own folder, and are not encrypted. Set the title and who can watch on the site
@@ -148,7 +149,17 @@ Things it handles that took a while to get right:
 - Streams re-encode the repeated frames, so they aren't identical. Clarion learns the real/repeat
   rhythm instead of comparing pixels for equality.
 - Pixels that have held still for several frames (HUD, text) are taken from the real frame, so they
-  stay sharp in generated ones.
+  stay sharp in generated ones. Only where there is a still edge nearby: flat sky holds still through
+  a pan too, and taking that from the real frame cut posts and power lines crossing it into pieces.
+- Across a cut to another picture (a menu, a loading screen) no frame is generated.
+- When the GPU can't finish one frame's work before the next arrives, frame generation pauses and the
+  game shows at its own rate until there is room again. The stats' GPU line ends in a load figure:
+  near 100% means the setting is too heavy for this Mac (try Fast, or turn upscaling off).
+- A crosshair stands still while the picture behind it moves, and the interpolator drags it along:
+  faint copies appear beside it. With Crosshair hold on (Settings, under Frame generation; off by
+  default) the crosshair is painted out of what the interpolator sees and put back afterwards. It
+  takes about a quarter of a second after the crosshair appears, and looks only at the middle of
+  the picture.
 - Output is produced exactly as fast as the display consumes it, so any frame that gets queued stays
   queued. A small controller notices and skips one generated frame to drain it. Without it the same
   stream sat at about 110 ms.

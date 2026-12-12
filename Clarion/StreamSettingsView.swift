@@ -30,7 +30,12 @@ struct StreamSettingsSection: View {
     var body: some View {
         Section("Live stream") {
             if Self.available {
-                content
+                // A stream in progress has to be ended with its own button first.
+                Toggle("Live streaming", isOn: $settings.streamingEnabled)
+                    .disabled(broadcaster.isLive)
+                if settings.streamingEnabled {
+                    content
+                }
             } else {
                 Text("Streaming isn't available on this Mac.")
                     .font(.callout)

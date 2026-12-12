@@ -28,7 +28,8 @@ final class StatsModel: ObservableObject {
             lines.append(OverlayLine(label: "OUT", value: String(format: "%5.1f fps · %d×%d (%@)", render.outputFPS,
                                                                  Int(render.videoSize.width), Int(render.videoSize.height),
                                                                  settings.scalingMode.label)))
-            lines.append(OverlayLine(label: "GPU", value: String(format: "%.2f ms / frame", render.gpuMs)))
+            lines.append(OverlayLine(label: "GPU", value: String(format: "%.2f ms / frame · %.0f%% load", render.gpuMs,
+                                                                 render.gpuLoad * 100)))
             lines.append(OverlayLine(label: "LAT", value: render.latencyMs > 0
                                      ? String(format: "%.1f ms capture → present", render.latencyMs) : "—"))
         } else {

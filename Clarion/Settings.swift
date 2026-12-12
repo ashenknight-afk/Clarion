@@ -76,10 +76,12 @@ final class AppSettings: ObservableObject {
         static let frameGeneration = "enhance.frameGeneration"
         static let frameGenerationFast = "enhance.frameGenerationFast"
         static let frameGenerationSteady = "enhance.frameGenerationSteady"
+        static let frameGenerationCrosshairHold = "enhance.frameGenerationCrosshairHold"
         static let recordStats = "recording.includeStats"
         static let audioEnabled = "audio.enabled"
         static let audioDeviceID = "audio.deviceID"
         static let audioVolume = "audio.volume"
+        static let streaming = "stream.enabled"
         static func streamEnabled(_ site: StreamSite) -> String { "stream.\(site.rawValue).enabled" }
         static func streamServer(_ site: StreamSite) -> String { "stream.\(site.rawValue).server" }
         static func streamBitrate(_ site: StreamSite) -> String { "stream.\(site.rawValue).bitrate" }
@@ -128,6 +130,10 @@ final class AppSettings: ObservableObject {
     @Published var frameGenerationFast: Bool { didSet { defaults.set(frameGenerationFast, forKey: Key.frameGenerationFast) } }
     /// Trade up to a refresh of delay for steadier motion on a stream that delivers frames unevenly.
     @Published var frameGenerationSteady: Bool { didSet { defaults.set(frameGenerationSteady, forKey: Key.frameGenerationSteady) } }
+    /// Keep a crosshair from being dragged along with the picture in in-between frames. Off by default.
+    @Published var frameGenerationCrosshairHold: Bool {
+        didSet { defaults.set(frameGenerationCrosshairHold, forKey: Key.frameGenerationCrosshairHold) }
+    }
     /// Draw the stats panel into screenshots and recordings.
     @Published var recordStats: Bool { didSet { defaults.set(recordStats, forKey: Key.recordStats) } }
     @Published var audioEnabled: Bool { didSet { defaults.set(audioEnabled, forKey: Key.audioEnabled) } }
@@ -135,6 +141,8 @@ final class AppSettings: ObservableObject {
     @Published var audioDeviceID: String? { didSet { defaults.set(audioDeviceID, forKey: Key.audioDeviceID) } }
     /// 0…1.
     @Published var audioVolume: Double { didSet { defaults.set(audioVolume, forKey: Key.audioVolume) } }
+    /// The live stream as a whole. Off hides its settings and its shortcut; nothing saved is lost.
+    @Published var streamingEnabled: Bool { didSet { defaults.set(streamingEnabled, forKey: Key.streaming) } }
     /// Stream keys are not settings: they live in files of their own (`StreamKeyStore`).
     @Published var streamEnabled: [StreamSite: Bool] {
         didSet { StreamSite.allCases.forEach { defaults.set(streamEnabled[$0] ?? false, forKey: Key.streamEnabled($0)) } }
@@ -186,6 +194,7 @@ final class AppSettings: ObservableObject {
                      frameGeneration: frameGenerationEnabled, fastFrameGeneration: frameGenerationFast,
                      // A capture card delivers no late frames to cover for.
                      steadyFrameGeneration: frameGenerationSteady && source == .window,
+                     crosshairHold: frameGenerationCrosshairHold,
                      latencyTest: latencyTest)
     }
 
@@ -224,10 +233,12 @@ final class AppSettings: ObservableObject {
         frameGenerationEnabled = defaults.bool(forKey: Key.frameGeneration)
         frameGenerationFast = defaults.object(forKey: Key.frameGenerationFast) as? Bool ?? true
         frameGenerationSteady = defaults.object(forKey: Key.frameGenerationSteady) as? Bool ?? true
+        frameGenerationCrosshairHold = defaults.bool(forKey: Key.frameGenerationCrosshairHold)
         recordStats = defaults.bool(forKey: Key.recordStats)
         audioEnabled = defaults.object(forKey: Key.audioEnabled) as? Bool ?? true
         audioDeviceID = defaults.string(forKey: Key.audioDeviceID)
         audioVolume = defaults.object(forKey: Key.audioVolume) as? Double ?? 1
+        streamingEnabled = defaults.object(forKey: Key.streaming) as? Bool ?? true
         streamEnabled = Dictionary(uniqueKeysWithValues: StreamSite.allCases.map { ($0, defaults.bool(forKey: Key.streamEnabled($0))) })
         streamServer = Dictionary(uniqueKeysWithValues: StreamSite.allCases.map { ($0, defaults.string(forKey: Key.streamServer($0)) ?? "") })
         streamBitrate = Dictionary(uniqueKeysWithValues: StreamSite.allCases.map { ($0, max(0, defaults.integer(forKey: Key.streamBitrate($0)))) })

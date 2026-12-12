@@ -381,7 +381,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case "p": recorder.takeScreenshot()
         case "r": recorder.toggleRecording()
         case "v": settings.displaySyncEnabled.toggle()
-        case "n": broadcaster?.toggleMicMute()
+        case "n" where settings.streamingEnabled: broadcaster?.toggleMicMute()
         default: return false
         }
         return true

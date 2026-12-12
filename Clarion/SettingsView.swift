@@ -260,12 +260,15 @@ struct SettingsView: View {
                     Toggle("Frame generation (30 → 60 fps)", isOn: $settings.frameGenerationEnabled)
                 }
                 if settings.frameGenerationEnabled {
-                    noted("Fast is about 10 ms quicker. Whatever holds still, such as the HUD, stays sharp in both.") {
+                    noted("Fast is about 10 ms quicker. Whatever holds still, such as the HUD, stays sharp in both. Full drops to Fast for a while when the Mac can't keep up.") {
                         Picker("In-between frames", selection: $settings.frameGenerationFast) {
                             Text("Fast (720p)").tag(true)
                             Text("Full (1080p)").tag(false)
                         }
                         .pickerStyle(.segmented)
+                    }
+                    noted("Stops a crosshair doubling in in-between frames while the camera turns.") {
+                        Toggle("Crosshair hold", isOn: $settings.frameGenerationCrosshairHold)
                     }
                     // A capture card delivers no late frames to cover for.
                     if settings.source == .window {
@@ -364,7 +367,9 @@ struct SettingsView: View {
                 shortcut("P", "Take a screenshot")
                 shortcut("R", "Start / stop recording")
                 shortcut("L", "Latency test on / off")
-                shortcut("N", "Microphone on / off while live")
+                if settings.streamingEnabled {
+                    shortcut("N", "Microphone on / off while live")
+                }
                 shortcut("⌘Q", "Quit")
             }
         }

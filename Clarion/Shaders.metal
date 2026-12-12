@@ -157,15 +157,205 @@ fragment float4 stillnessFragment(VertexOut in [[stage_in]],
     return float4(change <= p.tolerance ? min(held + p.step, 1.0) : 0.0);
 }
 
-// One plane of the in-between frame: pixels that have held still (HUD, text, a fixed camera) come
-// straight from the real frame; everything else from the generated one, scaled up if it is smaller.
+struct StillEdgeParams {
+    float2 texel;    // one pixel of the picture
+    float contrast;  // luma difference that makes an edge
+    float reach;     // pixels either side within which a thin line's surroundings are looked for
+};
+
+constexpr sampler coarseClamp(filter::linear, mip_filter::nearest, address::clamp_to_edge);
+
+// Which still pixels are worth taking from the real frame. Holding still isn't enough: a flat sky or
+// a dark background holds still while the camera pans, and a thin thing crossing it (a post, a power
+// line) is somewhere in between in the generated frame, on pixels that were sky in both real frames.
+// Taking those from the real frame punched the post full of holes and cut the lines into dashes.
+// r: the pixel is beside an edge whose other side is still too (text, an icon, a frame at rest).
+//    Read through `coarseClamp` a few levels down, this reaches the flat inside of such things.
+// g: the pixel is on a thin still line with moving picture on both sides (a plain crosshair bar).
+fragment float4 stillEdgeFragment(VertexOut in [[stage_in]],
+                                  texture2d<float> luma [[texture(0)]],
+                                  texture2d<float> stillness [[texture(1)]],
+                                  constant StillEdgeParams &p [[buffer(0)]]) {
+    if (stillness.sample(nearestClamp, in.uv).r <= 0.99) { return float4(0.0); }
+    float value = luma.sample(nearestClamp, in.uv).r;
+    for (int y = -1; y <= 1; y++) {
+        for (int x = -1; x <= 1; x++) {
+            float2 uv = in.uv + float2(x, y) * p.texel;
+            if (stillness.sample(nearestClamp, uv).r > 0.99 && abs(luma.sample(nearestClamp, uv).r - value) >= p.contrast) {
+                return float4(1.0, 0.0, 0.0, 0.0);
+            }
+        }
+    }
+    const float2 directions[4] = { float2(-1.0, 0.0), float2(1.0, 0.0), float2(0.0, -1.0), float2(0.0, 1.0) };
+    bool moving[4] = { false, false, false, false };
+    for (int i = 1; i <= int(p.reach); i++) {
+        for (int d = 0; d < 4; d++) {
+            float2 uv = in.uv + directions[d] * float(i) * p.texel;
+            if (stillness.sample(nearestClamp, uv).r <= 0.99 && abs(luma.sample(nearestClamp, uv).r - value) >= p.contrast) {
+                moving[d] = true;
+            }
+        }
+    }
+    bool thin = (moving[0] && moving[1]) || (moving[2] && moving[3]);
+    return float4(0.0, thin ? 1.0 : 0.0, 0.0, 0.0);
+}
+
+// One plane of the in-between frame: pixels that have held still and are worth it (above: HUD, text,
+// a fixed camera's detail) come straight from the real frame; everything else from the generated
+// one, scaled up if it is smaller.
 // For the half-size chroma plane the linear sample only passes when all four luma pixels are still.
+// `valid` is the part of the generated frame, 0…1 each way, that the interpolator fills properly.
+// It works in blocks of 16 and leaves what is past the last whole block half empty, which shows
+// as green (1080 rows: the bottom 8, flickering in every generated frame while the camera moves).
+// That strip comes from the real frame too.
 fragment float4 lockStillFragment(VertexOut in [[stage_in]],
                                   texture2d<float> generated [[texture(0)]],
                                   texture2d<float> real [[texture(1)]],
-                                  texture2d<float> stillness [[texture(2)]]) {
+                                  texture2d<float> stillness [[texture(2)]],
+                                  texture2d<float> crosshair [[texture(3)]],
+                                  texture2d<float> edges [[texture(4)]],
+                                  constant float2 &valid [[buffer(0)]],
+                                  constant float4 &zone [[buffer(1)]]) {
     float held = stillness.sample(linearClamp, in.uv).r;
-    return held > 0.99 ? real.sample(nearestClamp, in.uv) : generated.sample(linearClamp, in.uv);
+    bool worth = edges.sample(nearestClamp, in.uv).g > 0.5
+        || edges.sample(coarseClamp, in.uv, level(3.0)).r > 1.0 / 255.0;
+    bool locked = (held > 0.99 && worth) || in.uv.x >= valid.x || in.uv.y >= valid.y;
+    // The crosshair hold's pixels (see below) too: a crosshair's edge is part crosshair, part moving
+    // picture, and never counts as still by itself. No hold: the zone is empty.
+    float2 inZone = (in.uv - zone.xy) / max(zone.zw, 1e-6);
+    if (zone.z > 0.0 && all(inZone >= 0.0) && all(inZone <= 1.0)) {
+        locked = locked || crosshair.sample(nearestClamp, inZone).r > 0.5;
+    }
+    return locked ? real.sample(nearestClamp, in.uv) : generated.sample(linearClamp, in.uv);
+}
+
+// MARK: - Frame generation: crosshair hold
+
+// A crosshair stands still while the picture behind it moves. The interpolator gives every place
+// one motion, the picture's, so it drags the crosshair along: each in-between frame has faint
+// copies of it half the motion to either side, on moving pixels the still-pixel lock leaves alone.
+// So the crosshair is painted out of what the interpolator is given, and the lock lays it back.
+
+struct CrosshairParams {
+    float4 zone;      // xy = origin, zw = size of the square round the centre, 0…1 of the picture
+    float2 texel;     // one pixel of the full-size picture
+    float reach;      // how far, in pixels, a bar's pixel may be from the picture either side of the bar
+    float grow;       // pixels the mask grows by, to take in the crosshair's edge
+    float span;       // how far it may be from the bar's ends
+    float contrast;   // how much a crosshair's pixel stands out from what is round it
+    float tolerance;  // how far a pixel may be from the value it settled at and still be "the same"
+    float sameStep;   // 1 / real frames a pixel must stay the same before it can be a crosshair's
+    float strong;     // a pixel that stands out by this much needs only `early` of that count
+    float early;
+    float2 unused;
+};
+
+// Over the zone only, for each pixel: the value it has settled at (r) and how long it has stayed
+// within `tolerance` of that (g). One frame away from it costs two frames of the count; with the
+// count at zero the pixel settles again where it is now.
+// Not the stillness map, on two counts. The tolerance is far wider: a game's crosshair isn't quite
+// constant by the time it gets here (some of the picture shows through it, and the card's scaler
+// mixes its edge with what is behind), so on a bright wall its pixels stopped counting as still and
+// the bars dropped out of in-between frames for as long as the camera kept turning (GTA, MS2130,
+// Full: a bar missing from about one generated frame in ten during a fast turn). And it compares
+// with the settled value, which follows the pixel slowly, not with the frame before.
+fragment float4 crosshairSameFragment(VertexOut in [[stage_in]],
+                                      texture2d<float> current [[texture(0)]],
+                                      texture2d<float> history [[texture(1)]],
+                                      constant CrosshairParams &p [[buffer(0)]]) {
+    float value = current.sample(nearestClamp, p.zone.xy + in.uv * p.zone.zw).r;
+    float2 settled = history.sample(nearestClamp, in.uv).rg;
+    if (abs(value - settled.r) <= p.tolerance) {
+        return float4(mix(settled.r, value, 0.125), min(settled.g + p.sameStep, 1.0), 0.0, 0.0);
+    }
+    float count = settled.g - 2.0 * p.sameStep;
+    return count > 0.0 ? float4(settled.r, count, 0.0, 0.0) : float4(value, 0.0, 0.0, 0.0);
+}
+
+// Over the zone only: 1 where the pixel is a crosshair's. That is a pixel which
+// - has stayed the same for a while (above), as nothing in a moving picture does (a short while
+//   will do when it stands out by `strong`), and
+// - stands out, brighter or darker by `contrast`, from the picture within `reach` on both sides
+//   one way (left and right, or above and below) and within `span` on both sides the other way:
+//   a short thin bar, a small dot, a ring.
+// Standing out is what the first version of this didn't ask for. It asked for the picture round
+// the pixel to be moving, which a few changing pixels in a dark, even picture satisfy: on real
+// frames from a recording a tenth to a quarter of the zone was marked, bushes and all.
+// With the camera at rest every thin line of the scenery passes too. They are taken from the real
+// frame then, which is what they look like anyway, and let go the moment they move.
+fragment float4 crosshairThinFragment(VertexOut in [[stage_in]],
+                                      texture2d<float> current [[texture(0)]],
+                                      texture2d<float> same [[texture(1)]],
+                                      constant CrosshairParams &p [[buffer(0)]]) {
+    float2 uv = p.zone.xy + in.uv * p.zone.zw;
+    float value = current.sample(nearestClamp, uv).r;
+    // Settled, and there now: the count survives one odd frame (so that doesn't cost a crosshair a
+    // quarter of a second), but what is passing over the pixel in that frame isn't the crosshair.
+    float2 settled = same.sample(nearestClamp, in.uv).rg;
+    if (settled.g < p.early || abs(value - settled.r) > p.tolerance) { return float4(0.0); }
+    // The full count, bar one frame away. Short of it only a pixel that stands out strongly passes.
+    bool full = settled.g >= 1.0 - 2.5 * p.sameStep;
+    // Brighter than (x) or darker than (y) something within reach / within span: left, right, up, down.
+    bool2 near[4] = { bool2(false), bool2(false), bool2(false), bool2(false) };
+    bool2 far[4] = { bool2(false), bool2(false), bool2(false), bool2(false) };
+    bool2 strong[4] = { bool2(false), bool2(false), bool2(false), bool2(false) };
+    const float2 directions[4] = { float2(-1.0, 0.0), float2(1.0, 0.0), float2(0.0, -1.0), float2(0.0, 1.0) };
+    for (int i = 1; i <= int(p.span); i++) {
+        for (int d = 0; d < 4; d++) {
+            float other = current.sample(nearestClamp, uv + directions[d] * float(i) * p.texel).r;
+            far[d] = far[d] || bool2(value - other > p.contrast, other - value > p.contrast);
+            if (i <= int(p.reach)) { strong[d] = strong[d] || bool2(value - other > p.strong, other - value > p.strong); }
+        }
+        if (i == int(p.reach)) { for (int d = 0; d < 4; d++) { near[d] = far[d]; } }
+    }
+    bool ends[2] = { any(far[2]) && any(far[3]), any(far[0]) && any(far[1]) };  // of an upright bar, of a level one
+    bool thin = (any(near[0] && near[1]) && ends[0]) || (any(near[2] && near[3]) && ends[1]);
+    bool bold = (any(strong[0] && strong[1]) && ends[0]) || (any(strong[2] && strong[3]) && ends[1]);
+    return float4((full && thin) || bold ? 1.0 : 0.0);
+}
+
+// The crosshair's pixels and the ones within `grow` of them: the crosshair with its edge.
+fragment float4 crosshairGrowFragment(VertexOut in [[stage_in]],
+                                      texture2d<float> thin [[texture(0)]],
+                                      constant CrosshairParams &p [[buffer(0)]]) {
+    float2 pixel = 1.0 / float2(thin.get_width(), thin.get_height());
+    int grow = int(p.grow);
+    float found = 0.0;
+    for (int y = -grow; y <= grow; y++) {
+        for (int x = -grow; x <= grow; x++) {
+            float2 uv = in.uv + float2(x, y) * pixel;
+            if (all(uv >= 0.0) && all(uv <= 1.0)) { found = max(found, thin.sample(nearestClamp, uv).r); }
+        }
+    }
+    return float4(found);
+}
+
+// One plane of the interpolator's input, drawn over the zone only: a masked pixel becomes the mix
+// of the nearest unmasked pixels left, right, above and below it, the nearer the stronger.
+// Everything else is the plain sample, as the usual copy gives.
+fragment float4 crosshairFillFragment(VertexOut in [[stage_in]],
+                                      texture2d<float> source [[texture(0)]],
+                                      texture2d<float> mask [[texture(1)]],
+                                      constant CrosshairParams &p [[buffer(0)]]) {
+    float4 plain = source.sample(linearClamp, in.uv);
+    float2 inZone = (in.uv - p.zone.xy) / p.zone.zw;
+    if (any(inZone < 0.0) || any(inZone > 1.0) || mask.sample(nearestClamp, inZone).r < 0.5) { return plain; }
+    const float2 directions[4] = { float2(-1.0, 0.0), float2(1.0, 0.0), float2(0.0, -1.0), float2(0.0, 1.0) };
+    float4 sum = float4(0.0);
+    float weight = 0.0;
+    for (int d = 0; d < 4; d++) {
+        for (int i = 1; i <= int(p.reach) + 2 * int(p.grow) + 2; i++) {
+            float2 uv = in.uv + directions[d] * float(i) * p.texel;
+            float2 z = (uv - p.zone.xy) / p.zone.zw;
+            bool masked = all(z >= 0.0) && all(z <= 1.0) && mask.sample(nearestClamp, z).r >= 0.5;
+            if (!masked) {
+                sum += source.sample(nearestClamp, uv) / float(i);
+                weight += 1.0 / float(i);
+                break;
+            }
+        }
+    }
+    return weight > 0.0 ? sum / weight : plain;
 }
 
 // MARK: - Latency test marker
