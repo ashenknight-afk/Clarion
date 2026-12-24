@@ -46,6 +46,20 @@ dependencies, no drivers, sandboxed. macOS 14+, Apple Silicon first, Intel must 
 - The real frame follows its generated frame by whole refreshes minus a quarter (`hold`), never by the smoothed half
   period: 17–18 ms on a 60 Hz screen means two refreshes, pairs then take three, and the queue saturates. Stage timing on
   the real stream after this fix: 3 ms handover + ~10 ms drawables + ~48 ms from commit to screen = 60 ms, steady. Don't remove any of this or "fix" the occasional skipped frame.
+- "Timing" (`FrameTiming`, card only, Balanced by default) takes refreshes off `hold`. M5 Max, 240 Hz, MS2130 YUY2,
+  30 fps game, Full, two runs each: Smoothest 58.2 ms, one refresh sooner 54, Balanced (two) 50, Least delay (three)
+  45.7; 60 fps shown, no drops. Bypassing the governor there changed nothing (58.3, no skips).
+- Tried and dropped: 120 and 240 fps from a 30 fps game (three and seven in-between frames). They ran (120 at 720p
+  119 fps, 65 ms; 120 at 1080p 112–117, 83 ms; 240 at 720p 238, 84–88 ms at 90% GPU load; against 60 at 50 ms), but the
+  owner found the game unplayable on both. One `process` call on an M5 Max: 1080p 1/3/7 frames 12–15/29/61 ms, 720p
+  6/16/25.
+- Holes (`holeFragment`): what motion brings in from past the picture's edge is part empty in a generated frame, which is
+  green. Six drawn motions of a Forza picture: Cb + Cr never under 216 (of 510) in real frames, down to 9 in holes, all
+  within 130 px of the edge. Those pixels, and one chroma pixel round them, come from the real frame: none left on a CPU
+  copy of the test, 1% of the picture touched. Not yet confirmed in a fast game on the card.
+- Of the 11.3 ms from a frame's arrival to its in-between frame being ready (same setup), `VTFrameProcessor` takes nearly
+  all: converting, the still map and the lock are ~0.35 ms together. Tried and dropped: converting once instead of twice
+  at Full, and the still map on a queue of its own: 0–0.5 ms, within the noise.
 - Capture card + frame generation (MS2130, 30 fps game, Fast): floor about 80 ms = the direct path plus one refresh.
   Full (1080p) with MetalFX upscaling costs ~10 ms more than Fast (23 vs 12 ms GPU a frame) but keeps 60 fps, at
   1440p30 too (32 ms GPU, 120 ms). Numbers like "40 fps out at 130 ms" came from two copies sharing the card and GPU:

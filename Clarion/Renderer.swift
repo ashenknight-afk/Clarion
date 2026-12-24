@@ -9,6 +9,26 @@ struct ColorParams {
     var coefficients: SIMD4<Float>
 }
 
+/// How long an in-between frame stays up before its real frame, as a share of half a source frame.
+enum FrameTiming: Int, CaseIterable, Identifiable {
+    case even, sooner, soonest
+    var id: Int { rawValue }
+    var label: String {
+        switch self {
+        case .even: return "Smoothest"
+        case .sooner: return "Balanced"
+        case .soonest: return "Least delay"
+        }
+    }
+    func refreshes(of half: Int) -> Int {
+        switch self {
+        case .even: return half
+        case .sooner: return half - half / 2
+        case .soonest: return max(1, half - half * 3 / 4)
+        }
+    }
+}
+
 /// Everything the user can change that affects drawing.
 struct RenderConfig: Equatable {
     var scalingMode: ScalingMode = .fit
@@ -24,6 +44,8 @@ struct RenderConfig: Equatable {
     /// on a real Remote Play stream: refreshes showing nothing new fell from about 2.8 a second to
     /// 0.9, and the typical delay stayed at 61 ms (77 ms in about one second in ten).
     var steadyFrameGeneration = true
+    /// How soon the real frame follows its in-between frame, on screens with refreshes to spare.
+    var frameTiming = FrameTiming.even
     /// Paint the crosshair out of what the interpolator is given and lay it back after, so it isn't
     /// dragged along with the moving picture (see `crosshairMask`).
     var crosshairHold = false
@@ -274,6 +296,7 @@ final class Renderer {
     private let resampleChromaPipeline: MTLRenderPipelineState
     private let stillnessPipeline: MTLRenderPipelineState
     private let stillEdgePipeline: MTLRenderPipelineState
+    private let holePipeline: MTLRenderPipelineState
     private let lockLumaPipeline: MTLRenderPipelineState
     private let lockChromaPipeline: MTLRenderPipelineState
     private let crosshairSamePipeline: MTLRenderPipelineState
@@ -306,6 +329,8 @@ final class Renderer {
     private var stillNewest = 0
     /// Which still pixels the lock takes (see `stillEdgeFragment`), with a few smaller levels.
     private var stillEdges: MTLTexture?
+    /// Where the generated frame is part empty (see `holeFragment`).
+    private var holes: MTLTexture?
     private var lockPool: CVPixelBufferPool?
     /// Crosshair hold, over the centre zone: what `crosshairMask` keeps from frame to frame, and the mask.
     private var crosshairTextures: [MTLTexture] = []
@@ -372,6 +397,7 @@ final class Renderer {
         resampleChromaPipeline = try pipeline("resampleFragment", .rg8Unorm)
         stillnessPipeline = try pipeline("stillnessFragment", .r8Unorm)
         stillEdgePipeline = try pipeline("stillEdgeFragment", .rg8Unorm)
+        holePipeline = try pipeline("holeFragment", .r8Unorm)
         lockLumaPipeline = try pipeline("lockStillFragment", .r8Unorm)
         lockChromaPipeline = try pipeline("lockStillFragment", .rg8Unorm)
         crosshairSamePipeline = try pipeline("crosshairSameFragment", .rg8Unorm)
@@ -661,7 +687,12 @@ final class Renderer {
         // over one refresh (17–18 ms at 60 Hz), which holds every real frame a whole extra refresh.
         // Pairs then take three refreshes, not two, and the queue fills and stays full (on a real
         // Remote Play stream: 95–110 ms and 2–6 dropped frames a second, against 60 ms and none).
-        let hold = max(1, (halfPeriod / refresh).rounded()) * refresh - 0.25 * refresh
+        // `frameTiming` can take some of those refreshes off: each comes straight off the delay, and
+        // the in-between frame is up for less time than the real one (MS2130, 30 fps game, Full,
+        // 240 Hz: 58 ms at 4 refreshes, 54 at 3, 50 at 2, 46 at 1; 60 fps shown each time). At 60 Hz
+        // the half period is one refresh and there is nothing to take off.
+        let refreshes = max(1, Int((halfPeriod / refresh).rounded()))
+        let hold = (Double(config.frameTiming.refreshes(of: refreshes)) - 0.25) * refresh
 
         // The still-pixel lock compares real frames at full size, so a 4:2:2 capture is repacked once
         // more for it. The interpolator's copy won't do in Fast mode: a crosshair's one-pixel lines
@@ -723,7 +754,7 @@ final class Renderer {
            interpolator.encodeMidpoint(previous: previous, previousTime: previousTime, current: current,
                                        currentTime: captureTime, into: buffer, commandBuffer: work) {
             let locked = stillness.flatMap {
-                lockStill(generated: buffer, real: reference, stillness: $0, mask: crosshair, commandBuffer: work,
+                lockStill(generated: buffer, real: reference, previous: previousReference, stillness: $0, mask: crosshair, commandBuffer: work,
                           keep: &lockTextures)
             }
             // With the crosshair painted out, a frame the lock couldn't finish has none: leave it out.
@@ -1156,7 +1187,7 @@ final class Renderer {
     /// frame instead: the interpolator softens fine detail and smears it when the background moves
     /// behind it. The result has the real frame's size, so it also stays sharp in Fast (720p) mode.
     /// So do the pixels of `mask`, the crosshair hold's, when there is one.
-    func lockStill(generated: CVPixelBuffer, real: CVPixelBuffer, stillness: MTLTexture, mask: CrosshairMask? = nil,
+    func lockStill(generated: CVPixelBuffer, real: CVPixelBuffer, previous: CVPixelBuffer? = nil, stillness: MTLTexture, mask: CrosshairMask? = nil,
                    commandBuffer: MTLCommandBuffer, keep: inout [CVMetalTexture]) -> CVPixelBuffer? {
         let width = CVPixelBufferGetWidth(real), height = CVPixelBufferGetHeight(real)
         guard stillness.width == width, stillness.height == height,
@@ -1175,6 +1206,10 @@ final class Renderer {
         guard let edges = encodeStillEdges(luma: realPlanes[0], stillness: stillness, commandBuffer: commandBuffer) else {
             return nil
         }
+        guard let previousChroma = texture(previous ?? real, plane: 1, format: .rg8Unorm),
+              let holes = encodeHoles(generated: generatedPlanes[1], current: realPlanes[1], previous: previousChroma,
+                                      commandBuffer: commandBuffer) else { return nil }
+        keep.append(previousChroma)
         for (plane, target, pipeline) in [(0, luma, lockLumaPipeline), (1, chroma, lockChromaPipeline)] {
             guard let texture = CVMetalTextureGetTexture(target),
                   let encoder = commandBuffer.makeRenderCommandEncoder(descriptor: Self.renderPass(texture, clear: false)) else {
@@ -1188,12 +1223,40 @@ final class Renderer {
             // The shader wants a texture there with or without a mask; an empty zone keeps it unread.
             encoder.setFragmentTexture(mask?.texture ?? stillness, index: 3)
             encoder.setFragmentTexture(edges, index: 4)
+            encoder.setFragmentTexture(holes, index: 5)
             encoder.setFragmentBytes(&zone, length: MemoryLayout<SIMD4<Float>>.stride, index: 1)
             encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
             encoder.endEncoding()
         }
         keep += generatedPlanes + realPlanes + [luma, chroma]
         return output
+    }
+
+    /// Marks where the generated frame is part empty at the picture's edges, from its chroma plane.
+    private func encodeHoles(generated: CVMetalTexture, current: CVMetalTexture, previous: CVMetalTexture,
+                             commandBuffer: MTLCommandBuffer) -> MTLTexture? {
+        guard let currentChroma = CVMetalTextureGetTexture(current) else { return nil }
+        let width = currentChroma.width, height = currentChroma.height
+        if holes?.width != width || holes?.height != height {
+            let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .r8Unorm, width: width, height: height,
+                                                                      mipmapped: false)
+            descriptor.usage = [.renderTarget, .shaderRead]
+            descriptor.storageMode = .private
+            holes = device.makeTexture(descriptor: descriptor)
+        }
+        guard let holes, let encoder = commandBuffer.makeRenderCommandEncoder(descriptor: Self.renderPass(holes, clear: false)) else {
+            return nil
+        }
+        // `HoleParams` in Shaders.metal. At 1080p: a band of 160 px, asking 64 px round each pixel.
+        var params = [Float(160.0 / 1920), Float(160.0 / 1080), Float(64.0 / 1920), Float(64.0 / 1080), Float(236.0 / 255), Float(8.0 / 255)]
+        encoder.setRenderPipelineState(holePipeline)
+        encoder.setFragmentTexture(CVMetalTextureGetTexture(generated), index: 0)
+        encoder.setFragmentTexture(currentChroma, index: 1)
+        encoder.setFragmentTexture(CVMetalTextureGetTexture(previous), index: 2)
+        encoder.setFragmentBytes(&params, length: params.count * MemoryLayout<Float>.stride, index: 0)
+        encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+        encoder.endEncoding()
+        return holes
     }
 
     /// Marks the still pixels worth locking, from the real frame's luma, and makes the smaller

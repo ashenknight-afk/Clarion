@@ -94,9 +94,14 @@ struct SettingsView: View {
             }
             .pickerStyle(.segmented)
 
+            noted("Turns V-Sync and frame generation off together. 30 fps games look less smooth, and fast motion can tear.") {
+                Toggle("Lowest delay", isOn: $settings.lowestDelay)
+            }
+
             noted("Off lowers the delay. On some Macs it can tear.") {
                 Toggle("V-Sync", isOn: $settings.displaySyncEnabled)
             }
+            .disabled(settings.lowestDelay)
         }
     }
 
@@ -259,13 +264,22 @@ struct SettingsView: View {
                 noted("For 30 fps games. Adds about 30 ms of delay; turn it off for tight timing.") {
                     Toggle("Frame generation (30 → 60 fps)", isOn: $settings.frameGenerationEnabled)
                 }
-                if settings.frameGenerationEnabled {
+                .disabled(settings.lowestDelay)
+                if settings.usesFrameGeneration {
                     noted("Fast is about 10 ms quicker. Whatever holds still, such as the HUD, stays sharp in both. Full drops to Fast for a while when the Mac can't keep up.") {
                         Picker("In-between frames", selection: $settings.frameGenerationFast) {
                             Text("Fast (720p)").tag(true)
                             Text("Full (1080p)").tag(false)
                         }
                         .pickerStyle(.segmented)
+                    }
+                    if settings.source == .captureCard {
+                        noted("On a 240 Hz screen, Balanced takes about 8 ms off the delay and Least delay about 12. Motion gets less even. No difference at 60 Hz.") {
+                            Picker("Timing", selection: $settings.frameTiming) {
+                                ForEach(FrameTiming.allCases) { Text($0.label).tag($0) }
+                            }
+                            .pickerStyle(.segmented)
+                        }
                     }
                     noted("Stops a crosshair doubling in in-between frames while the camera turns.") {
                         Toggle("Crosshair hold", isOn: $settings.frameGenerationCrosshairHold)
@@ -357,6 +371,7 @@ struct SettingsView: View {
                 shortcut("Tab  or  ⌘,", "Show / hide settings")
                 shortcut("O", "Stats: off / compact / full")
                 shortcut("M", "Cycle Fit / Fill / Stretch")
+                shortcut("D", "Lowest delay on / off")
                 shortcut("V", "V-Sync on / off")
                 shortcut("U", "Upscaling on / off")
                 shortcut("S", "Sharpening on / off")

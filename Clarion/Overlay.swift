@@ -41,14 +41,15 @@ final class StatsModel: ObservableObject {
         lines.append(OverlayLine(label: "SHARP", value: settings.sharpeningEnabled
                                  ? String(format: "CAS %.0f%%", settings.effectiveSharpness * 100) : "off"))
         let frameGeneration = render.frameGeneration ?? "On"
-        if settings.frameGenerationEnabled {
+        if settings.usesFrameGeneration {
             // Idle or unavailable, it adds nothing.
             lines.append(OverlayLine(label: "FGEN", value: frameGeneration.hasPrefix("On")
                                      ? frameGeneration + " · adds latency" : frameGeneration))
         }
         lines.append(OverlayLine(label: "AUDIO", value: window ? "from the streaming app" : Self.describe(audio)))
         lines.append(OverlayLine(label: "DISP", value: display?.summary ?? "—"))
-        lines.append(OverlayLine(label: "SYNC", value: settings.displaySyncEnabled ? "V-Sync on" : "V-Sync off (lowest latency)"))
+        lines.append(OverlayLine(label: "SYNC", value: settings.lowestDelay ? "Lowest delay: V-Sync and frame generation off"
+                                 : settings.displaySyncEnabled ? "V-Sync on" : "V-Sync off (lowest latency)"))
         if settings.latencyTest {
             lines.append(OverlayLine(label: "TEST", value: "Latency test · \(render.latencyFlashes) flashes"))
         }
@@ -62,7 +63,7 @@ final class StatsModel: ObservableObject {
         } else {
             compact.append(OverlayLine(label: "IN", value: "no frames"))
         }
-        if settings.frameGenerationEnabled {
+        if settings.usesFrameGeneration {
             compact.append(OverlayLine(label: "FGEN", value: frameGeneration))
         }
         if compactLines != compact { compactLines = compact }

@@ -274,8 +274,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             .store(in: &cancellables)
 
-        settings.$displaySyncEnabled
-            .sink { windowController.videoView.metalLayer.displaySyncEnabled = $0 }
+        settings.$displaySyncEnabled.combineLatest(settings.$lowestDelay)
+            .sink { windowController.videoView.metalLayer.displaySyncEnabled = $0 && !$1 }
             .store(in: &cancellables)
 
 
@@ -368,19 +368,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // A held key repeats: without this, holding P saved a burst of screenshots and holding R
         // could start and stop a recording.
         let key = event.charactersIgnoringModifiers?.lowercased()
-        if event.isARepeat { return key.map { "omusfalprvn".contains($0) } ?? false }
+        if event.isARepeat { return key.map { "omusfalprvnd".contains($0) } ?? false }
         switch key {
         case "o": settings.statsMode = settings.statsMode.next
         case "m": settings.scalingMode = settings.scalingMode.next
         case "u": settings.upscalingEnabled.toggle()
         case "s": settings.sharpeningEnabled.toggle()
-        case "f" where renderer?.supportsFrameGeneration == true: settings.frameGenerationEnabled.toggle()
+        case "d": settings.lowestDelay.toggle()
+        // Lowest delay holds these two off, so their keys do nothing until it is off.
+        case "f" where renderer?.supportsFrameGeneration == true:
+            if !settings.lowestDelay { settings.frameGenerationEnabled.toggle() }
         case "a": settings.audioEnabled.toggle()
         // The test's square is part of the picture, so it would reach the stream.
         case "l": if broadcaster?.isLive != true { settings.latencyTest.toggle() }
         case "p": recorder.takeScreenshot()
         case "r": recorder.toggleRecording()
-        case "v": settings.displaySyncEnabled.toggle()
+        case "v": if !settings.lowestDelay { settings.displaySyncEnabled.toggle() }
         case "n" where settings.streamingEnabled: broadcaster?.toggleMicMute()
         default: return false
         }

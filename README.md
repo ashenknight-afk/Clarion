@@ -64,6 +64,7 @@ streaming app.
 | Tab or ⌘, | Settings |
 | O | Stats: off, compact, full |
 | M | Fit / Fill / Stretch |
+| D | Lowest delay: V-Sync and frame generation off together |
 | V | V-Sync (off is fastest and can tear) |
 | U | Upscaling |
 | S | Sharpening |

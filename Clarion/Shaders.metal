@@ -200,6 +200,39 @@ fragment float4 stillEdgeFragment(VertexOut in [[stage_in]],
     return float4(0.0, thin ? 1.0 : 0.0, 0.0, 0.0);
 }
 
+struct HoleParams {
+    float2 band;    // how far in from the picture's edge holes are looked for, 0…1 each way
+    float2 reach;   // how far round a pixel the real frames are asked what colours there are
+    float ceiling;  // Cb + Cr above this is never a hole
+    float margin;   // how far below the real frames' lowest Cb + Cr a hole is
+};
+
+// Where the generated frame has a hole: motion brings in picture from past the edge, which neither
+// real frame has, and the interpolator leaves it part empty. Empty is zero in Y, Cb and Cr, which is
+// green, so Cb + Cr falls below anything the real frames have round there. (Six drawn motions of a
+// Forza picture, 1080p: real frames never below 216 of 510, holes down to 9, all within 130 px of
+// the edge.) Drawn at the chroma plane's size.
+fragment float4 holeFragment(VertexOut in [[stage_in]],
+                             texture2d<float> generated [[texture(0)]],
+                             texture2d<float> current [[texture(1)]],
+                             texture2d<float> previous [[texture(2)]],
+                             constant HoleParams &p [[buffer(0)]]) {
+    float2 edge = min(in.uv, 1.0 - in.uv);
+    if (all(edge >= p.band)) { return float4(0.0); }
+    float2 made = generated.sample(linearClamp, in.uv).rg;
+    float sum = made.r + made.g;
+    if (sum >= p.ceiling) { return float4(0.0); }
+    float lowest = 2.0;
+    for (int y = -1; y <= 1; y++) {
+        for (int x = -1; x <= 1; x++) {
+            float2 uv = in.uv + float2(x, y) * p.reach;
+            float2 a = current.sample(nearestClamp, uv).rg, b = previous.sample(nearestClamp, uv).rg;
+            lowest = min(lowest, min(a.r + a.g, b.r + b.g));
+        }
+    }
+    return float4(sum < lowest - p.margin ? 1.0 : 0.0);
+}
+
 // One plane of the in-between frame: pixels that have held still and are worth it (above: HUD, text,
 // a fixed camera's detail) come straight from the real frame; everything else from the generated
 // one, scaled up if it is smaller.
@@ -207,19 +240,25 @@ fragment float4 stillEdgeFragment(VertexOut in [[stage_in]],
 // `valid` is the part of the generated frame, 0…1 each way, that the interpolator fills properly.
 // It works in blocks of 16 and leaves what is past the last whole block half empty, which shows
 // as green (1080 rows: the bottom 8, flickering in every generated frame while the camera moves).
-// That strip comes from the real frame too.
+// That strip comes from the real frame too, and so do the holes at the picture's edges (`holes`,
+// above), with one chroma pixel round them.
 fragment float4 lockStillFragment(VertexOut in [[stage_in]],
                                   texture2d<float> generated [[texture(0)]],
                                   texture2d<float> real [[texture(1)]],
                                   texture2d<float> stillness [[texture(2)]],
                                   texture2d<float> crosshair [[texture(3)]],
                                   texture2d<float> edges [[texture(4)]],
+                                  texture2d<float> holes [[texture(5)]],
                                   constant float2 &valid [[buffer(0)]],
                                   constant float4 &zone [[buffer(1)]]) {
     float held = stillness.sample(linearClamp, in.uv).r;
     bool worth = edges.sample(nearestClamp, in.uv).g > 0.5
         || edges.sample(coarseClamp, in.uv, level(3.0)).r > 1.0 / 255.0;
     bool locked = (held > 0.99 && worth) || in.uv.x >= valid.x || in.uv.y >= valid.y;
+    float2 rim = 0.5 / float2(holes.get_width(), holes.get_height());
+    locked = locked || holes.sample(linearClamp, in.uv + rim).r + holes.sample(linearClamp, in.uv - rim).r
+        + holes.sample(linearClamp, in.uv + float2(rim.x, -rim.y)).r
+        + holes.sample(linearClamp, in.uv + float2(-rim.x, rim.y)).r > 0.0;
     // The crosshair hold's pixels (see below) too: a crosshair's edge is part crosshair, part moving
     // picture, and never counts as still by itself. No hold: the zone is empty.
     float2 inZone = (in.uv - zone.xy) / max(zone.zw, 1e-6);

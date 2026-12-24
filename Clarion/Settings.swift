@@ -67,6 +67,7 @@ final class AppSettings: ObservableObject {
         static let displayID = "output.displayID"
         static let scalingMode = "output.scalingMode"
         static let displaySync = "output.displaySync"
+        static let lowestDelay = "output.lowestDelay"
         static let showOverlay = "overlay.visible"
         static let statsMode = "overlay.mode"
         static let upscaling = "enhance.upscaling"
@@ -75,6 +76,7 @@ final class AppSettings: ObservableObject {
         static let sharpness = "enhance.sharpness"
         static let frameGeneration = "enhance.frameGeneration"
         static let frameGenerationFast = "enhance.frameGenerationFast"
+        static let frameTiming = "enhance.frameTiming"
         static let frameGenerationSteady = "enhance.frameGenerationSteady"
         static let frameGenerationCrosshairHold = "enhance.frameGenerationCrosshairHold"
         static let recordStats = "recording.includeStats"
@@ -117,6 +119,8 @@ final class AppSettings: ObservableObject {
     @Published var displayID: UInt32 { didSet { defaults.set(Int(displayID), forKey: Key.displayID) } }
     @Published var scalingMode: ScalingMode { didSet { defaults.set(scalingMode.rawValue, forKey: Key.scalingMode) } }
     @Published var displaySyncEnabled: Bool { didSet { defaults.set(displaySyncEnabled, forKey: Key.displaySync) } }
+    /// Holds V-Sync and frame generation off while on. Their own settings are kept for when it goes off.
+    @Published var lowestDelay: Bool { didSet { defaults.set(lowestDelay, forKey: Key.lowestDelay) } }
     @Published var statsMode: StatsMode { didSet { defaults.set(statsMode.rawValue, forKey: Key.statsMode) } }
     @Published var upscalingEnabled: Bool { didSet { defaults.set(upscalingEnabled, forKey: Key.upscaling) } }
     /// Preferred method; MetalFX silently falls back to Lanczos where unsupported.
@@ -128,6 +132,8 @@ final class AppSettings: ObservableObject {
     @Published var frameGenerationEnabled: Bool { didSet { defaults.set(frameGenerationEnabled, forKey: Key.frameGeneration) } }
     /// In-between frames at 720p (less delay) instead of 1080p.
     @Published var frameGenerationFast: Bool { didSet { defaults.set(frameGenerationFast, forKey: Key.frameGenerationFast) } }
+    /// Real frames follow their in-between frame sooner: less delay, slightly uneven motion.
+    @Published var frameTiming: FrameTiming { didSet { defaults.set(frameTiming.rawValue, forKey: Key.frameTiming) } }
     /// Trade up to a refresh of delay for steadier motion on a stream that delivers frames unevenly.
     @Published var frameGenerationSteady: Bool { didSet { defaults.set(frameGenerationSteady, forKey: Key.frameGenerationSteady) } }
     /// Keep a crosshair from being dragged along with the picture in in-between frames. Off by default.
@@ -191,12 +197,18 @@ final class AppSettings: ObservableObject {
     var renderConfig: RenderConfig {
         RenderConfig(scalingMode: scalingMode, upscaling: upscalingEnabled, upscaler: upscaler,
                      sharpening: sharpeningEnabled, sharpness: Float(effectiveSharpness),
-                     frameGeneration: frameGenerationEnabled, fastFrameGeneration: frameGenerationFast,
+                     frameGeneration: usesFrameGeneration, fastFrameGeneration: frameGenerationFast,
                      // A capture card delivers no late frames to cover for.
                      steadyFrameGeneration: frameGenerationSteady && source == .window,
+                     // Measured on a capture card only; a stream already delivers unevenly.
+                     frameTiming: source == .captureCard ? frameTiming : .even,
                      crosshairHold: frameGenerationCrosshairHold,
                      latencyTest: latencyTest)
     }
+
+    /// What is in force, whatever the two settings say while `lowestDelay` is on.
+    var usesFrameGeneration: Bool { frameGenerationEnabled && !lowestDelay }
+    var usesDisplaySync: Bool { displaySyncEnabled && !lowestDelay }
 
     var effectiveSharpness: Double { source == .window ? windowSharpness : sharpness }
 
@@ -223,6 +235,7 @@ final class AppSettings: ObservableObject {
         displayID = UInt32(clamping: defaults.integer(forKey: Key.displayID))
         scalingMode = ScalingMode(rawValue: defaults.string(forKey: Key.scalingMode) ?? "") ?? .fit
         displaySyncEnabled = defaults.object(forKey: Key.displaySync) as? Bool ?? true
+        lowestDelay = defaults.bool(forKey: Key.lowestDelay)
         // Before the compact mode there was only on and off.
         statsMode = StatsMode(rawValue: defaults.string(forKey: Key.statsMode) ?? "")
             ?? (defaults.object(forKey: Key.showOverlay) as? Bool == false ? .off : .compact)
@@ -232,6 +245,7 @@ final class AppSettings: ObservableObject {
         sharpness = defaults.object(forKey: Key.sharpness) as? Double ?? 0.5
         frameGenerationEnabled = defaults.bool(forKey: Key.frameGeneration)
         frameGenerationFast = defaults.object(forKey: Key.frameGenerationFast) as? Bool ?? true
+        frameTiming = (defaults.object(forKey: Key.frameTiming) as? Int).flatMap(FrameTiming.init(rawValue:)) ?? .sooner
         frameGenerationSteady = defaults.object(forKey: Key.frameGenerationSteady) as? Bool ?? true
         frameGenerationCrosshairHold = defaults.bool(forKey: Key.frameGenerationCrosshairHold)
         recordStats = defaults.bool(forKey: Key.recordStats)
