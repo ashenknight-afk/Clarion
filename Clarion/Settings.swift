@@ -68,6 +68,7 @@ final class AppSettings: ObservableObject {
         static let scalingMode = "output.scalingMode"
         static let displaySync = "output.displaySync"
         static let lowestDelay = "output.lowestDelay"
+        static let windowed = "output.windowed"
         static let showOverlay = "overlay.visible"
         static let statsMode = "overlay.mode"
         static let upscaling = "enhance.upscaling"
@@ -119,6 +120,8 @@ final class AppSettings: ObservableObject {
     @Published var displayID: UInt32 { didSet { defaults.set(Int(displayID), forKey: Key.displayID) } }
     @Published var scalingMode: ScalingMode { didSet { defaults.set(scalingMode.rawValue, forKey: Key.scalingMode) } }
     @Published var displaySyncEnabled: Bool { didSet { defaults.set(displaySyncEnabled, forKey: Key.displaySync) } }
+    /// An ordinary window that can be moved and resized, instead of the whole display.
+    @Published var windowed: Bool { didSet { defaults.set(windowed, forKey: Key.windowed) } }
     /// Holds V-Sync and frame generation off while on. Their own settings are kept for when it goes off.
     @Published var lowestDelay: Bool { didSet { defaults.set(lowestDelay, forKey: Key.lowestDelay) } }
     @Published var statsMode: StatsMode { didSet { defaults.set(statsMode.rawValue, forKey: Key.statsMode) } }
@@ -236,6 +239,7 @@ final class AppSettings: ObservableObject {
         scalingMode = ScalingMode(rawValue: defaults.string(forKey: Key.scalingMode) ?? "") ?? .fit
         displaySyncEnabled = defaults.object(forKey: Key.displaySync) as? Bool ?? true
         lowestDelay = defaults.bool(forKey: Key.lowestDelay)
+        windowed = defaults.bool(forKey: Key.windowed)
         // Before the compact mode there was only on and off.
         statsMode = StatsMode(rawValue: defaults.string(forKey: Key.statsMode) ?? "")
             ?? (defaults.object(forKey: Key.showOverlay) as? Bool == false ? .off : .compact)

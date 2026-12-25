@@ -1,5 +1,5 @@
 CLARION
-Shows your PlayStation (or any console) full screen on your Mac, sharper and smoother.
+Shows your PlayStation (or any console) on your Mac, full screen or in a window, sharper and smoother.
 Works with an HDMI capture card, or with the PS Remote Play app.
 
 Needs: a Mac with macOS 14 (Sonoma) or newer. Best on Apple Silicon (M1 or newer).
@@ -35,9 +35,10 @@ Needs: a Mac with macOS 14 (Sonoma) or newer. Best on Apple Silicon (M1 or newer
    O     stats: off / compact / full
    U     sharper upscaling on / off
    S     sharpening on / off
-   F     smooth 60 fps on / off (macOS 26 or newer; adds about 0.04 s of delay, so leave it off for fast games)
+   F     smooth 60 fps on / off (macOS 26 or newer; adds about 0.015 to 0.04 s of delay, least on a fast display, so leave it off for fast games)
    D     Lowest delay on / off (V-Sync and frame generation off together)
    V     V-Sync on / off (off = less delay, may tear)
+   W     window / full screen
    M     fit / fill / stretch
    P     take a screenshot (saved in Pictures > Clarion)
    R     start / stop recording, with sound (saved in Movies > Clarion)

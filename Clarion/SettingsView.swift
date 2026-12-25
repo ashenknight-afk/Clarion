@@ -80,10 +80,18 @@ struct SettingsView: View {
                 windowRows
             }
 
-            Picker("Display", selection: $settings.displayID) {
-                Text("Automatic").tag(UInt32(0))
-                ForEach(displays.displays) { display in
-                    Text(display.summary).tag(display.id)
+            noted("A window you can move and resize, shaped like the game, so there are no black bars.") {
+                Toggle("Show in a window", isOn: $settings.windowed)
+            }
+            // A recording has one picture size from start to end.
+            .disabled(recorder.isRecording)
+
+            if !settings.windowed {
+                Picker("Display", selection: $settings.displayID) {
+                    Text("Automatic").tag(UInt32(0))
+                    ForEach(displays.displays) { display in
+                        Text(display.summary).tag(display.id)
+                    }
                 }
             }
 
@@ -261,7 +269,7 @@ struct SettingsView: View {
             }
 
             if supportsFrameGeneration {
-                noted("For 30 fps games. Adds about 30 ms of delay; turn it off for tight timing.") {
+                noted("For 30 fps games. Adds about 15 to 40 ms of delay, least on a fast display; turn it off for tight timing.") {
                     Toggle("Frame generation (30 → 60 fps)", isOn: $settings.frameGenerationEnabled)
                 }
                 .disabled(settings.lowestDelay)
@@ -370,6 +378,7 @@ struct SettingsView: View {
             DisclosureGroup("Shortcuts") {
                 shortcut("Tab  or  ⌘,", "Show / hide settings")
                 shortcut("O", "Stats: off / compact / full")
+                shortcut("W", "Window / full screen")
                 shortcut("M", "Cycle Fit / Fill / Stretch")
                 shortcut("D", "Lowest delay on / off")
                 shortcut("V", "V-Sync on / off")

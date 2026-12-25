@@ -53,6 +53,10 @@ dependencies, no drivers, sandboxed. macOS 14+, Apple Silicon first, Intel must 
   119 fps, 65 ms; 120 at 1080p 112–117, 83 ms; 240 at 720p 238, 84–88 ms at 90% GPU load; against 60 at 50 ms), but the
   owner found the game unplayable on both. One `process` call on an M5 Max: 1080p 1/3/7 frames 12–15/29/61 ms, 720p
   6/16/25.
+- Window mode (W, `VideoWindowController.show(on:windowed:)`) costs no delay: M5 Max, 240 Hz, Full, Least delay, 45.9 ms
+  in a window against 46.6 full screen. It keeps 16:9, and can't be resized while recording (a file has one size).
+- A window that is fully covered gets no frames on screen: `presentedTime` is 0 for all of them, which once read as
+  34,727 drops. `setOnScreen` keeps those out of the count.
 - Holes (`holeFragment`): what motion brings in from past the picture's edge is part empty in a generated frame, which is
   green. Six drawn motions of a Forza picture: Cb + Cr never under 216 (of 510) in real frames, down to 9 in holes, all
   within 130 px of the edge. Those pixels, and one chroma pixel round them, come from the real frame: none left on a CPU

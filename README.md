@@ -2,7 +2,7 @@
 
 # Clarion
 
-A Mac app that shows a games console full screen with as little added delay as it can manage, and
+A Mac app that shows a games console, full screen or in a window, with as little added delay as it can manage, and
 optionally upscales, sharpens and frame-generates the picture on the way.
 
 The picture comes from either a USB HDMI capture card or the window of a streaming app such as
@@ -10,9 +10,9 @@ PS Remote Play. Everything runs on the GPU with Apple's own frameworks (AVFounda
 VideoToolbox, ScreenCaptureKit). There are no third-party dependencies and no drivers, and the app is
 sandboxed.
 
-**Status:** a hobby project, version 0.1. It has been used for hours with PS Remote Play on one
-M3 MacBook. The capture-card path is written and has never been run against a real card. Intel
-builds compile and have never been run. Expect rough edges.
+**Status:** a hobby project, version 0.4. It has been used with a PS5 through one capture card
+(MacroSilicon MS2130, 1080p60) and with PS Remote Play, on an M3 MacBook and an M5 Max Mac Studio.
+Intel builds compile and have never been run. Expect rough edges.
 
 ## What it does
 
@@ -44,12 +44,12 @@ open it the first time:
 2. Open System Settings → Privacy & Security, scroll down and click **Open Anyway**.
 
 If you would rather not trust a binary from a stranger, build it yourself (see below). The source
-is about 4,000 lines of Swift and Metal.
+is about 9,500 lines of Swift and Metal.
 
 ## Use
 
 Clarion opens borderless and full screen, on an external display if there is one. **Tab** opens the
-settings.
+settings. **W** switches to an ordinary window, shaped like the game, that you can move and resize.
 
 **Capture card:** plug it in and turn the console on. Allow Camera (the video) and Microphone (the
 game sound). Some consoles need HDCP turned off first (PS5: Settings → System → HDMI).
@@ -63,6 +63,7 @@ streaming app.
 |---|---|
 | Tab or ⌘, | Settings |
 | O | Stats: off, compact, full |
+| W | Window / full screen |
 | M | Fit / Fill / Stretch |
 | D | Lowest delay: V-Sync and frame generation off together |
 | V | V-Sync (off is fastest and can tear) |
@@ -145,6 +146,19 @@ display) the typical delay from frame arrival to screen was 61 ms with frame gen
 motion look smoother. It does not make the game respond faster, so leave it off for anything
 timing-critical.
 
+A faster display makes the cost smaller. With a capture card on an M5 Max and a 240 Hz display, a
+30 fps game took about 32 ms from capture to screen with frame generation off (V-Sync on). With it
+on, that depends on Timing (Settings, under Frame generation; capture card only):
+
+| Timing | Capture to screen |
+|---|---|
+| Smoothest | 58 ms |
+| Balanced (the default) | 50 ms |
+| Least delay | 46 ms |
+
+Things that move very fast close to the camera (roadside bushes in a racing game, a swung sword)
+can smear in the generated frames, and so can small numbers that change quickly.
+
 Things it handles that took a while to get right:
 
 - Streams re-encode the repeated frames, so they aren't identical. Clarion learns the real/repeat
@@ -200,8 +214,8 @@ so it asks again after each rebuild unless you set a signing team in Xcode.
 
 ## Known limits
 
-- Tested with one capture card (MacroSilicon MS2130, 1080p60). Never tested on an Intel Mac or on a
-  display faster than 60 Hz.
+- Tested with one capture card (MacroSilicon MS2130, 1080p60) and on displays of 60 and 240 Hz.
+  Never tested on an Intel Mac.
 - Frame generation is 2× only, and its in-between frames are made at 720p or 1080p.
 - No HDR. Sources are treated as 8-bit SDR.
 - Streaming apps add their own delay, usually more than Clarion's. A capture card avoids it.

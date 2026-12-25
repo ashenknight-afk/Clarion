@@ -118,7 +118,7 @@ final class VideoWindow: NSWindow {
     override var canBecomeMain: Bool { true }
 }
 
-/// Borderless window covering one whole display, with the SwiftUI overlay stacked above the video.
+/// Borderless window covering one whole display, or an ordinary 16:9 window, with the SwiftUI overlay stacked above the video.
 final class VideoWindowController {
     let window: VideoWindow
     let videoView: VideoView
@@ -149,21 +149,69 @@ final class VideoWindowController {
         window.acceptsMouseMovedEvents = true
     }
 
+    /// The name the ordinary window's place and size are remembered under.
+    private static let frameName = "ClarionWindow"
+    private(set) var isWindowed = false
+    /// Off while recording: a video file has one picture size.
+    var canResize = true { didSet { applyResizable() } }
+
     /// Hidden overlay = nothing composited on top of the video.
     var overlayVisible: Bool {
         get { !overlayView.isHidden }
         set { if overlayView.isHidden == newValue { overlayView.isHidden = !newValue } }
     }
 
-    func show(on screen: NSScreen) {
-        NSApp.presentationOptions = [.hideDock, .hideMenuBar]
-        if window.frame != screen.frame {
-            window.setFrame(screen.frame, display: true)
+    func show(on screen: NSScreen, windowed: Bool) {
+        if windowed {
+            // Only on the way in: after that the window stays where the user puts it.
+            if !isWindowed { enterWindow(on: screen) }
+        } else {
+            if isWindowed { leaveWindow() }
+            NSApp.presentationOptions = [.hideDock, .hideMenuBar]
+            if window.frame != screen.frame {
+                window.setFrame(screen.frame, display: true)
+            }
         }
+        isWindowed = windowed
         videoView.updateDrawableSize()
         if !window.isVisible || !window.isKeyWindow {
             window.makeKeyAndOrderFront(nil)
         }
-        NSCursor.setHiddenUntilMouseMoves(true)
+        if !windowed { NSCursor.setHiddenUntilMouseMoves(true) }
+    }
+
+    private func applyResizable() {
+        guard isWindowed else { return }
+        if canResize { window.styleMask.insert(.resizable) } else { window.styleMask.remove(.resizable) }
+    }
+
+    private func enterWindow(on screen: NSScreen) {
+        NSApp.presentationOptions = []
+        window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
+        window.hasShadow = true
+        // The console's shape, so there are no black bars.
+        window.contentAspectRatio = NSSize(width: 16, height: 9)
+        window.contentMinSize = NSSize(width: 800, height: 450)
+        if !window.setFrameUsingName(Self.frameName) {
+            // First time: most of the screen, at its left edge, so the rest is free for something else.
+            let space = screen.visibleFrame
+            let bar = window.frameRect(forContentRect: .zero).height
+            let width = min(space.width * 0.9, (space.height * 0.9 - bar) * 16 / 9).rounded()
+            let height = (width * 9 / 16).rounded() + bar
+            window.setFrame(NSRect(x: space.minX, y: space.maxY - height, width: width, height: height), display: true)
+        }
+        // From here on macOS saves every move and resize.
+        window.setFrameAutosaveName(Self.frameName)
+    }
+
+    private func leaveWindow() {
+        // Before the frame changes, or the full screen's would be saved as the window's.
+        window.setFrameAutosaveName("")
+        // The window can't be miniaturized once it has no title bar.
+        if window.isMiniaturized { window.deminiaturize(nil) }
+        window.contentResizeIncrements = NSSize(width: 1, height: 1) // lifts the 16:9 rule
+        window.contentMinSize = .zero
+        window.styleMask = [.borderless]
+        window.hasShadow = false
     }
 }

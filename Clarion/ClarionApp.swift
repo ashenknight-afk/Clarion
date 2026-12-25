@@ -281,10 +281,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         // Re-place the window when the choice changes or displays are added, removed or reconfigured.
         settings.$displayID.removeDuplicates().map { _ in () }
-            .merge(with: displays.$displays.map { _ in () })
-            .dropFirst()
+            .merge(with: displays.$displays.map { _ in () }, settings.$windowed.removeDuplicates().map { _ in () })
+            .dropFirst(3)
             .receive(on: DispatchQueue.main)
             .sink { [weak self] in self?.placeWindow() }
+            .store(in: &cancellables)
+
+        recorder.$startedAt.receive(on: DispatchQueue.main)
+            .sink { windowController.canResize = $0 == nil }
+            .store(in: &cancellables)
+        let window = windowController.window
+        NotificationCenter.default.publisher(for: NSWindow.didChangeScreenNotification, object: window)
+            .sink { [weak self] _ in
+                guard let self, self.settings.windowed, let screen = window.screen else { return }
+                self.noteScreen(screen)
+            }
+            .store(in: &cancellables)
+        // macOS shows nothing of a window that is fully covered: those frames aren't lost ones.
+        NotificationCenter.default.publisher(for: NSWindow.didChangeOcclusionStateNotification, object: window)
+            .sink { _ in renderer.setOnScreen(window.occlusionState.contains(.visible)) }
             .store(in: &cancellables)
 
         // `receive(on:)` defers until the @Published value has actually changed.
@@ -314,10 +329,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func placeWindow() {
         guard let windowController, let screen = displays.targetScreen(preferred: settings.displayID) else { return }
-        windowController.show(on: screen)
+        windowController.show(on: screen, windowed: settings.windowed)
+        noteScreen(settings.windowed ? windowController.window.screen ?? screen : screen)
+        if capture.state != .running { renderer?.clear() }
+    }
+
+    /// The display the picture is on: for the stats, and its refresh rate for frame generation.
+    private func noteScreen(_ screen: NSScreen) {
         activeDisplay = DisplayManager.info(for: screen)
         if let rate = activeDisplay?.refreshRate { renderer?.setRefreshRate(rate) }
-        if capture.state != .running { renderer?.clear() }
     }
 
     private func refreshStats() {
@@ -368,13 +388,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // A held key repeats: without this, holding P saved a burst of screenshots and holding R
         // could start and stop a recording.
         let key = event.charactersIgnoringModifiers?.lowercased()
-        if event.isARepeat { return key.map { "omusfalprvnd".contains($0) } ?? false }
+        if event.isARepeat { return key.map { "omusfalprvndw".contains($0) } ?? false }
         switch key {
         case "o": settings.statsMode = settings.statsMode.next
         case "m": settings.scalingMode = settings.scalingMode.next
         case "u": settings.upscalingEnabled.toggle()
         case "s": settings.sharpeningEnabled.toggle()
         case "d": settings.lowestDelay.toggle()
+        // A recording has one picture size from start to end.
+        case "w": if !recorder.isRecording { settings.windowed.toggle() }
         // Lowest delay holds these two off, so their keys do nothing until it is off.
         case "f" where renderer?.supportsFrameGeneration == true:
             if !settings.lowestDelay { settings.frameGenerationEnabled.toggle() }

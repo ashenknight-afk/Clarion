@@ -343,6 +343,7 @@ final class Renderer {
     private var inputFrames = 0
     private var presentedFrames = 0
     private var droppedFrames = 0
+    private var onScreen = true
     private var repeatedFrames = 0
     private var latencyFlashes = 0
     private var gpuMs = 0.0
@@ -436,6 +437,11 @@ final class Renderer {
     func setRefreshRate(_ hertz: Double) {
         guard hertz > 0 else { return }
         locked { governor.refreshMs = 1000 / hertz }
+    }
+
+    /// Whether any of the window can be seen. Hidden, no frame reaches the screen and none counts as dropped.
+    func setOnScreen(_ visible: Bool) {
+        locked { onScreen = visible }
     }
 
     func noteDroppedFrame() {
@@ -1440,7 +1446,7 @@ final class Renderer {
         locked {
             // presentedTime is 0 when the compositor skipped the drawable.
             guard presentedTime > 0 else {
-                droppedFrames += 1
+                if onScreen { droppedFrames += 1 }
                 return
             }
             presentedFrames += 1
